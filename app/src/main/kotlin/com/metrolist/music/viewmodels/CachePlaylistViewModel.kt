@@ -15,6 +15,9 @@ import com.metrolist.music.constants.HideVideoSongsKey
 import com.metrolist.music.db.MusicDatabase
 import com.metrolist.music.db.entities.Song
 import com.metrolist.music.di.PlayerCache
+import com.metrolist.music.integration.cachemusic.AudioSourceKind
+import com.metrolist.music.integration.cachemusic.CacheChangeNotifier
+import com.metrolist.music.integration.cachemusic.ReaderLeaseManager
 import com.metrolist.music.extensions.filterExplicit
 import com.metrolist.music.extensions.filterVideoSongs
 import com.metrolist.music.utils.dataStore
@@ -39,6 +42,8 @@ class CachePlaylistViewModel
         @ApplicationContext private val context: Context,
         private val database: MusicDatabase,
         @PlayerCache private val playerCache: Cache,
+        private val readerLeaseManager: ReaderLeaseManager,
+        private val cacheChangeNotifier: CacheChangeNotifier,
     ) : ViewModel() {
         private data class Inputs(
             val flagged: List<Song>,
@@ -79,7 +84,11 @@ class CachePlaylistViewModel
         fun removeSongFromCache(songId: String) = removeSongsFromCache(listOf(songId))
 
         fun removeSongsFromCache(songIds: Collection<String>) {
-            songIds.forEach(playerCache::removeResource)
+            songIds.forEach { songId ->
+                readerLeaseManager.runOrDeferIfLeased(songId, AudioSourceKind.PLAYER_CACHE) {
+                    runCatching { playerCache.removeResource(songId) }
+                }
+            }
 
             // Dropping the bytes does not touch the database, so clear the flags explicitly.
             database.query {
@@ -87,6 +96,7 @@ class CachePlaylistViewModel
                     getSongByIdBlocking(songId)?.let { update(it.song.copy(dateDownload = null)) }
                 }
             }
+            cacheChangeNotifier.notifyTrackChanged()
         }
 
         private fun cachedContentLength(song: Song): Long? =

@@ -1,34 +1,35 @@
 package com.metrolist.innertube.models.response
 
+import com.metrolist.innertube.models.Runs
 import kotlinx.serialization.Serializable
 
 @Serializable
 data class GetTranscriptResponse(
-    val actions: List<Action>?,
+    val actions: List<Action>? = null,
 ) {
     @Serializable
     data class Action(
-        val updateEngagementPanelAction: UpdateEngagementPanelAction,
+        val updateEngagementPanelAction: UpdateEngagementPanelAction? = null,
     ) {
         @Serializable
         data class UpdateEngagementPanelAction(
-            val content: Content,
+            val content: Content? = null,
         ) {
             @Serializable
             data class Content(
-                val transcriptRenderer: TranscriptRenderer,
+                val transcriptRenderer: TranscriptRenderer? = null,
             ) {
                 @Serializable
                 data class TranscriptRenderer(
-                    val body: Body,
+                    val body: Body? = null,
                 ) {
                     @Serializable
                     data class Body(
-                        val transcriptBodyRenderer: TranscriptBodyRenderer,
+                        val transcriptBodyRenderer: TranscriptBodyRenderer? = null,
                     ) {
                         @Serializable
                         data class TranscriptBodyRenderer(
-                            val cueGroups: List<CueGroup>,
+                            val cueGroups: List<CueGroup>? = null,
                         ) {
                             @Serializable
                             data class CueGroup(
@@ -46,7 +47,6 @@ data class GetTranscriptResponse(
                                         data class TranscriptCueRenderer(
                                             val cue: SimpleText,
                                             val startOffsetMs: Long,
-                                            val durationMs: Long,
                                         ) {
                                             @Serializable
                                             data class SimpleText(

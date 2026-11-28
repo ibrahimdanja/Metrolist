@@ -35,6 +35,9 @@ import com.metrolist.music.db.entities.Song
 import com.metrolist.music.db.entities.SongEntity
 import com.metrolist.music.di.DownloadCache
 import com.metrolist.music.di.PlayerCache
+import com.metrolist.music.integration.cachemusic.AudioSourceKind
+import com.metrolist.music.integration.cachemusic.CacheChangeNotifier
+import com.metrolist.music.integration.cachemusic.ReaderLeaseManager
 import com.metrolist.music.models.MediaMetadata
 import com.metrolist.music.models.toMediaMetadata
 import com.metrolist.music.utils.InnerTubeXPlayer
@@ -71,6 +74,8 @@ constructor(
     val databaseProvider: DatabaseProvider,
     @DownloadCache val downloadCache: Cache,
     @PlayerCache val playerCache: Cache,
+    private val readerLeaseManager: ReaderLeaseManager,
+    private val cacheChangeNotifier: CacheChangeNotifier,
 ) {
     private val TAG = "DownloadUtil"
     private val connectivityManager = context.getSystemService<ConnectivityManager>()!!
@@ -265,11 +270,13 @@ constructor(
                                 Download.STATE_COMPLETED -> {
                                     removeFromPlayerCache(download.request.id)
                                     database.updateDownloadedInfo(download.request.id, true, LocalDateTime.now())
+                                    cacheChangeNotifier.notifyTrackChanged(download.request.id)
                                 }
                                 Download.STATE_FAILED,
                                 Download.STATE_STOPPED,
                                 Download.STATE_REMOVING -> {
                                     database.updateDownloadedInfo(download.request.id, false, null)
+                                    cacheChangeNotifier.notifyTrackChanged(download.request.id)
                                 }
                                 else -> {
                                 }
@@ -293,6 +300,7 @@ constructor(
                                 }
                             }
                             Timber.tag(TAG).d("Successfully removed download $downloadId from in-memory map")
+                            cacheChangeNotifier.notifyTrackChanged(downloadId)
                         }.onFailure { error ->
                             Timber.tag(TAG).e(error, "Failed to update database for removed download $downloadId, keeping in-memory entry")
                         }
@@ -401,8 +409,10 @@ constructor(
     }
 
     private fun removeFromPlayerCache(songId: String) {
-        runCatching { playerCache.removeResource(songId) }
-            .onFailure { Timber.tag(TAG).w(it, "Failed to remove downloaded song $songId from player cache") }
+        readerLeaseManager.runOrDeferIfLeased(songId, AudioSourceKind.PLAYER_CACHE) {
+            runCatching { playerCache.removeResource(songId) }
+                .onFailure { Timber.tag(TAG).w(it, "Failed to remove downloaded song $songId from player cache") }
+        }
     }
 
     private fun Throwable?.isExpiredStreamError(): Boolean {

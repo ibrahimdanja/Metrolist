@@ -5,89 +5,117 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 
 data class YouTubeAccount(
     val name: String,
-    val byline: String?,
-    val channelHandle: String?,
-    val thumbnailUrl: String?,
-    val isSelected: Boolean,
-    val signinUrl: String?,
-    val pageId: String?,
-    val dataSyncId: String?,
+    val email: String? = null,
+    val channelHandle: String? = null,
+    val byline: String? = null,
+    val thumbnailUrl: String? = null,
+    val isSelected: Boolean = false,
+    val signinUrl: String? = null,
+    val pageId: String? = null,
+    val dataSyncId: String? = null,
 )
 
-internal fun JsonElement.extractYouTubeAccounts(): List<YouTubeAccount> {
+fun JsonElement.extractYouTubeAccounts(): List<YouTubeAccount> {
     val accounts = mutableListOf<YouTubeAccount>()
-    collectAccountItems(accounts)
-    return accounts.distinctBy { account ->
-        account.pageId
-            ?: account.dataSyncId
-            ?: account.signinUrl
-            ?: account.channelHandle
-            ?: account.name
-    }
-}
 
-private fun JsonElement.collectAccountItems(accounts: MutableList<YouTubeAccount>) {
-    when (this) {
-        is JsonObject -> {
-            ((this["accountItem"] ?: this["accountItemRenderer"]) as? JsonObject)
-                ?.toYouTubeAccount()
-                ?.let(accounts::add)
-            values.forEach { it.collectAccountItems(accounts) }
+    fun JsonElement?.extractText(): String? {
+        val obj = (this as? JsonObject) ?: return null
+        obj["simpleText"]?.let { return (it as? JsonPrimitive)?.content }
+        val runs = obj["runs"] as? JsonArray ?: return null
+        return runs.mapNotNull { (it as? JsonObject)?.get("text")?.jsonPrimitive?.content }
+            .joinToString("")
+            .takeIf { it.isNotBlank() }
+    }
+
+    fun traverse(element: JsonElement) {
+        when (element) {
+            is JsonObject -> {
+                val renderer = element["accountItemRenderer"] as? JsonObject
+                if (renderer != null) {
+                    val name = renderer["accountName"].extractText()
+                    if (!name.isNullOrBlank()) {
+                        val byline = renderer["accountByline"].extractText()
+                        val channelHandle = renderer["channelHandle"].extractText()
+                        val thumbnailUrl =
+                            (renderer["accountPhoto"] as? JsonObject)
+                                ?.get("thumbnails")
+                                ?.let { it as? JsonArray }
+                                ?.lastOrNull()
+                                ?.let { (it as? JsonObject)?.get("url")?.jsonPrimitive?.content }
+                        val isSelected = renderer["isSelected"]?.jsonPrimitive?.booleanOrNull == true
+                        val selectActiveIdentity =
+                            (renderer["serviceEndpoint"] as? JsonObject)
+                                ?.get("selectActiveIdentityEndpoint")
+                                ?.let { it as? JsonObject }
+                        val signinUrl =
+                            selectActiveIdentity
+                                ?.get("nextNavigationEndpoint")
+                                ?.let { it as? JsonObject }
+                                ?.get("urlEndpoint")
+                                ?.let { it as? JsonObject }
+                                ?.get("url")
+                                ?.jsonPrimitive
+                                ?.content
+                                ?: (renderer["navigationEndpoint"] as? JsonObject)
+                                    ?.get("signInEndpoint")
+                                    ?.let { it as? JsonObject }
+                                    ?.get("nextEndpoint")
+                                    ?.let { it as? JsonObject }
+                                    ?.get("urlEndpoint")
+                                    ?.let { it as? JsonObject }
+                                    ?.get("url")
+                                    ?.jsonPrimitive
+                                    ?.content
+                                ?: (renderer["serviceEndpoint"] as? JsonObject)
+                                    ?.get("signInEndpoint")
+                                    ?.let { it as? JsonObject }
+                                    ?.get("nextEndpoint")
+                                    ?.let { it as? JsonObject }
+                                    ?.get("urlEndpoint")
+                                    ?.let { it as? JsonObject }
+                                    ?.get("url")
+                                    ?.jsonPrimitive
+                                    ?.content
+
+                        val supportedTokens = selectActiveIdentity?.get("supportedTokens") as? JsonArray
+                        var pageId: String? = null
+                        var dataSyncId: String? = null
+                        supportedTokens?.forEach { tokenEl ->
+                            val tokenObj = tokenEl as? JsonObject ?: return@forEach
+                            (tokenObj["pageIdToken"] as? JsonObject)?.get("pageId")?.jsonPrimitive?.content?.let {
+                                pageId = it
+                            }
+                            (tokenObj["datasyncIdToken"] as? JsonObject)?.get("datasyncIdToken")?.jsonPrimitive?.content?.let {
+                                dataSyncId = it
+                            }
+                        }
+
+                        accounts.add(
+                            YouTubeAccount(
+                                name = name,
+                                email = byline?.takeIf { it.contains("@") && !it.startsWith("@") },
+                                channelHandle = channelHandle,
+                                byline = byline,
+                                thumbnailUrl = thumbnailUrl,
+                                isSelected = isSelected,
+                                signinUrl = signinUrl,
+                                pageId = pageId,
+                                dataSyncId = dataSyncId,
+                            ),
+                        )
+                    }
+                }
+                element.values.forEach(::traverse)
+            }
+            is JsonArray -> element.forEach(::traverse)
+            else -> Unit
         }
-
-        is JsonArray -> forEach { it.collectAccountItems(accounts) }
-        else -> Unit
     }
+
+    traverse(this)
+    return accounts
 }
-
-private fun JsonObject.toYouTubeAccount(): YouTubeAccount? {
-    val name = textFromRuns("accountName") ?: return null
-    val endpoint = findObject("selectActiveIdentityEndpoint")
-    return YouTubeAccount(
-        name = name,
-        byline = textFromRuns("accountByline"),
-        channelHandle = textFromRuns("channelHandle"),
-        thumbnailUrl =
-            ((this["accountPhoto"] as? JsonObject)?.get("thumbnails") as? JsonArray)
-                ?.lastOrNull()
-                ?.let { it as? JsonObject }
-                ?.get("url")
-                ?.let { it as? JsonPrimitive }
-                ?.contentOrNull,
-        isSelected = (this["isSelected"] as? JsonPrimitive)?.booleanOrNull ?: false,
-        signinUrl = endpoint?.tokenValue("accountSigninToken", "signinUrl"),
-        pageId = endpoint?.tokenValue("pageIdToken", "pageId"),
-        dataSyncId = endpoint?.tokenValue("datasyncIdToken", "datasyncIdToken"),
-    )
-}
-
-private fun JsonObject.textFromRuns(key: String): String? {
-    val text = this[key] as? JsonObject ?: return null
-    return ((text["runs"] as? JsonArray)
-        ?.firstOrNull() as? JsonObject)
-        ?.get("text")
-        ?.let { it as? JsonPrimitive }
-        ?.contentOrNull
-        ?: (text["simpleText"] as? JsonPrimitive)?.contentOrNull
-}
-
-private fun JsonObject.tokenValue(
-    tokenKey: String,
-    valueKey: String,
-): String? =
-    (this["supportedTokens"] as? JsonArray)
-        ?.firstNotNullOfOrNull { token ->
-            (((token as? JsonObject)?.get(tokenKey) as? JsonObject)?.get(valueKey) as? JsonPrimitive)
-                ?.contentOrNull
-        }
-
-private fun JsonElement.findObject(key: String): JsonObject? =
-    when (this) {
-        is JsonObject -> (this[key] as? JsonObject) ?: values.firstNotNullOfOrNull { it.findObject(key) }
-        is JsonArray -> firstNotNullOfOrNull { it.findObject(key) }
-        else -> null
-    }

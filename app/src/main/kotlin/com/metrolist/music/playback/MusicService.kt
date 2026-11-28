@@ -175,6 +175,9 @@ import com.metrolist.music.db.entities.RelatedSongMap
 import com.metrolist.music.db.entities.Song
 import com.metrolist.music.di.DownloadCache
 import com.metrolist.music.di.PlayerCache
+import com.metrolist.music.integration.cachemusic.AudioSourceKind
+import com.metrolist.music.integration.cachemusic.CacheChangeNotifier
+import com.metrolist.music.integration.cachemusic.ReaderLeaseManager
 import com.metrolist.music.eq.EqualizerService
 import com.metrolist.music.eq.audio.CustomEqualizerAudioProcessor
 import com.metrolist.music.eq.data.EQProfileRepository
@@ -397,6 +400,12 @@ class MusicService :
     @Inject
     @DownloadCache
     lateinit var downloadCache: Cache
+
+    @Inject
+    lateinit var readerLeaseManager: ReaderLeaseManager
+
+    @Inject
+    lateinit var cacheChangeNotifier: CacheChangeNotifier
 
     lateinit var player: ExoPlayer
         private set
@@ -816,11 +825,16 @@ class MusicService :
 
                     songUrlCache.invalidate(mediaId)
 
-                    // CRITICAL: Clear caches synchronously to prevent format parsing errors
+                    // CRITICAL: Clear caches synchronously to prevent format parsing errors (respect active reader leases)
                     runBlocking(Dispatchers.IO) {
                         try {
-                            playerCache.removeResource(mediaId)
-                            downloadCache.removeResource(mediaId)
+                            readerLeaseManager.runOrDeferIfLeased(mediaId, AudioSourceKind.PLAYER_CACHE) {
+                                runCatching { playerCache.removeResource(mediaId) }
+                            }
+                            readerLeaseManager.runOrDeferIfLeased(mediaId, AudioSourceKind.DOWNLOAD_CACHE) {
+                                runCatching { downloadCache.removeResource(mediaId) }
+                            }
+                            cacheChangeNotifier.notifyTrackChanged(mediaId)
                             Timber.tag(TAG).d("Cleared player and download cache for $mediaId")
                         } catch (e: Exception) {
                             Timber.tag(TAG).e(e, "Failed to clear cache for $mediaId")
@@ -1783,6 +1797,7 @@ class MusicService :
         database.query {
             update(song.song.copy(dateDownload = java.time.LocalDateTime.now()))
         }
+        cacheChangeNotifier.notifyTrackChanged(mediaId)
     }
 
     fun playQueue(
@@ -3141,7 +3156,10 @@ class MusicService :
         songUrlCache.invalidate(mediaId)
 
         try {
-            playerCache.removeResource(mediaId)
+            readerLeaseManager.runOrDeferIfLeased(mediaId, AudioSourceKind.PLAYER_CACHE) {
+                runCatching { playerCache.removeResource(mediaId) }
+            }
+            cacheChangeNotifier.notifyTrackChanged(mediaId)
             Timber.tag(TAG).d("Cleared player cache")
         } catch (e: Exception) {
             Timber.tag(TAG).e("Failed to clear player cache type=${e::class.simpleName ?: "unknown"}")

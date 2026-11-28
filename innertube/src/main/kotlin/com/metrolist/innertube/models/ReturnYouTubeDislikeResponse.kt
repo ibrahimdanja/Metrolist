@@ -7,6 +7,8 @@ data class ReturnYouTubeDislikeResponse(
     val id: String? = null,
     val dateCreated: String? = null,
     val likes: Int? = null,
+    val rawDislikes: Int? = null,
+    val rawLikes: Int? = null,
     val dislikes: Int? = null,
     val rating: Double? = null,
     val viewCount: Int? = null,

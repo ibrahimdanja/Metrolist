@@ -14,51 +14,39 @@ data class BrowseResult(
         val items: List<YTItem>,
     )
 
-    fun filterExplicit(enabled: Boolean = true) =
+    fun filterExplicit(enabled: Boolean = true): BrowseResult =
         if (enabled) {
             copy(
                 items =
-                    items.mapNotNull {
-                        it.copy(
-                            items =
-                                it.items
-                                    .filterExplicit()
-                                    .ifEmpty { return@mapNotNull null },
-                        )
+                    items.mapNotNull { section ->
+                        val filtered = section.items.filterExplicit(true)
+                        if (filtered.isEmpty()) null else section.copy(items = filtered)
                     },
             )
         } else {
             this
         }
 
-    fun filterVideoSongs(disableVideos: Boolean = false) =
+    fun filterVideoSongs(disableVideos: Boolean = false): BrowseResult =
         if (disableVideos) {
             copy(
                 items =
-                    items.mapNotNull {
-                        it.copy(
-                            items =
-                                it.items
-                                    .filterVideoSongs(true)
-                                    .ifEmpty { return@mapNotNull null },
-                        )
+                    items.mapNotNull { section ->
+                        val filtered = section.items.filterVideoSongs(true)
+                        if (filtered.isEmpty()) null else section.copy(items = filtered)
                     },
             )
         } else {
             this
         }
 
-    fun filterYoutubeShorts(enabled: Boolean = false) =
+    fun filterYoutubeShorts(enabled: Boolean = false): BrowseResult =
         if (enabled) {
             copy(
                 items =
-                    items.mapNotNull {
-                        it.copy(
-                            items =
-                                it.items
-                                    .filterYoutubeShorts(true)
-                                    .ifEmpty { return@mapNotNull null },
-                        )
+                    items.mapNotNull { section ->
+                        val filtered = section.items.filterYoutubeShorts(true)
+                        if (filtered.isEmpty()) null else section.copy(items = filtered)
                     },
             )
         } else {

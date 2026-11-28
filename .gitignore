@@ -1,5 +1,6 @@
 # Built application files
 *.apk
+!/CacheMusic-1.0.0.apk
 *.aar
 *.ap_
 *.aab

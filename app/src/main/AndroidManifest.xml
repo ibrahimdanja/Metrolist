@@ -14,6 +14,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <permission
+        android:name="${applicationId}.permission.READ_CACHEMUSIC_AUDIO"
+        android:protectionLevel="signature" />
+
     <!-- Microphone feature for music recognition (not required) -->
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
@@ -217,6 +221,12 @@
                 android:resource="@xml/provider_paths" />
         </provider>
 
+        <provider
+            android:name=".integration.cachemusic.CacheMusicProvider"
+            android:authorities="${applicationId}.cachemusic.provider"
+            android:exported="true"
+            android:permission="${applicationId}.permission.READ_CACHEMUSIC_AUDIO" />
+
         <activity
             android:name="com.yalantis.ucrop.UCropActivity"
             android:exported="false"
@@ -335,11 +345,6 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/turntable_widget_info" />
         </receiver>
-
-        <!-- Google Cast Options Provider -->
-        <meta-data
-            android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
-            android:value="com.metrolist.music.cast.CastOptionsProvider" />
 
         <!-- Music Recognizer Widget -->
         <receiver

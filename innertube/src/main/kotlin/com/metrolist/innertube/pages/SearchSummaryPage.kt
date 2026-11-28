@@ -2,7 +2,9 @@ package com.metrolist.innertube.pages
 
 import com.metrolist.innertube.models.Album
 import com.metrolist.innertube.models.AlbumItem
+import com.metrolist.innertube.models.Artist
 import com.metrolist.innertube.models.ArtistItem
+import com.metrolist.innertube.models.EpisodeItem
 import com.metrolist.innertube.models.MusicCardShelfRenderer
 import com.metrolist.innertube.models.PlaylistItem
 import com.metrolist.innertube.models.PodcastItem
@@ -22,52 +24,40 @@ data class SearchSummary(
 data class SearchSummaryPage(
     val summaries: List<SearchSummary>,
 ) {
-    fun filterExplicit(enabled: Boolean) =
+    fun filterExplicit(enabled: Boolean): SearchSummaryPage =
         if (enabled) {
-            SearchSummaryPage(
-                summaries.mapNotNull { s ->
-                    SearchSummary(
-                        title = s.title,
-                        items =
-                            s.items.filterExplicit().ifEmpty {
-                                return@mapNotNull null
-                            },
-                    )
-                },
+            copy(
+                summaries =
+                    summaries.mapNotNull { summary ->
+                        val filtered = summary.items.filterExplicit(true)
+                        if (filtered.isEmpty()) null else summary.copy(items = filtered)
+                    },
             )
         } else {
             this
         }
 
-    fun filterVideoSongs(disableVideos: Boolean) =
+    fun filterVideoSongs(disableVideos: Boolean): SearchSummaryPage =
         if (disableVideos) {
-            SearchSummaryPage(
-                summaries.mapNotNull { s ->
-                    SearchSummary(
-                        title = s.title,
-                        items =
-                            s.items.filterVideoSongs(true).ifEmpty {
-                                return@mapNotNull null
-                            },
-                    )
-                },
+            copy(
+                summaries =
+                    summaries.mapNotNull { summary ->
+                        val filtered = summary.items.filterVideoSongs(true)
+                        if (filtered.isEmpty()) null else summary.copy(items = filtered)
+                    },
             )
         } else {
             this
         }
 
-    fun filterYoutubeShorts(enabled: Boolean = false) =
+    fun filterYoutubeShorts(enabled: Boolean): SearchSummaryPage =
         if (enabled) {
-            SearchSummaryPage(
-                summaries.mapNotNull { s ->
-                    SearchSummary(
-                        title = s.title,
-                        items =
-                            s.items.filterYoutubeShorts(true).ifEmpty {
-                                return@mapNotNull null
-                            },
-                    )
-                },
+            copy(
+                summaries =
+                    summaries.mapNotNull { summary ->
+                        val filtered = summary.items.filterYoutubeShorts(true)
+                        if (filtered.isEmpty()) null else summary.copy(items = filtered)
+                    },
             )
         } else {
             this
@@ -75,137 +65,148 @@ data class SearchSummaryPage(
 
     companion object {
         fun fromMusicCardShelfRenderer(renderer: MusicCardShelfRenderer): YTItem? {
-            val subtitle = renderer.subtitle.runs?.splitBySeparator()
+            val title = renderer.title.runs?.firstOrNull()?.text ?: return null
+            val subtitleRuns = renderer.subtitle.runs
+            val subtitleGroups = subtitleRuns?.splitBySeparator()
+            val thumbnail = renderer.thumbnail.getThumbnailUrl() ?: return null
+            val explicit =
+                renderer.subtitleBadges?.any {
+                    it.musicInlineBadgeRenderer?.icon?.iconType == "MUSIC_EXPLICIT_BADGE"
+                } == true
+            val onTap = renderer.onTap
+            val browseEndpoint = onTap.browseEndpoint
+            val watchEndpoint = onTap.watchEndpoint
+
             return when {
-                renderer.onTap.watchEndpoint != null -> {
-                    SongItem(
-                        id = renderer.onTap.watchEndpoint.videoId ?: return null,
-                        title =
-                            renderer.title.runs
-                                ?.firstOrNull()
-                                ?.text ?: return null,
-                        artists = PageHelper.extractArtists(renderer.subtitle.runs),
-                        album =
-                            subtitle?.getOrNull(2)?.firstOrNull()?.takeIf { it.navigationEndpoint?.browseEndpoint != null }?.let {
-                                Album(
-                                    name = it.text,
-                                    id = it.navigationEndpoint?.browseEndpoint?.browseId!!,
-                                )
-                            },
-                        duration =
-                            subtitle
-                                ?.lastOrNull()
-                                ?.firstOrNull()
-                                ?.text
-                                ?.parseTime(),
-                        musicVideoType = renderer.onTap.musicVideoType,
-                        thumbnail = renderer.thumbnail.getThumbnailUrl() ?: return null,
-                        explicit =
-                            renderer.subtitleBadges?.find {
-                                it.musicInlineBadgeRenderer?.icon?.iconType == "MUSIC_EXPLICIT_BADGE"
-                            } != null,
-                    )
+                watchEndpoint?.videoId != null -> {
+                    val isEpisode =
+                        subtitleGroups?.firstOrNull()?.firstOrNull()?.text.equals("Episode", ignoreCase = true) ||
+                            subtitleRuns?.any { it.navigationEndpoint?.browseEndpoint?.isPodcastEndpoint == true } == true
+                    val duration = subtitleGroups?.lastOrNull()?.firstOrNull()?.text?.parseTime()
+                    val albumRun =
+                        subtitleRuns?.firstOrNull {
+                            it.navigationEndpoint?.browseEndpoint?.isAlbumEndpoint == true
+                        }
+                    if (isEpisode) {
+                        val podcastRun =
+                            subtitleRuns?.firstOrNull {
+                                it.navigationEndpoint?.browseEndpoint?.isPodcastEndpoint == true
+                            }
+                        EpisodeItem(
+                            id = watchEndpoint.videoId,
+                            title = title,
+                            author =
+                                podcastRun?.let {
+                                    Artist(name = it.text, id = it.navigationEndpoint?.browseEndpoint?.browseId)
+                                },
+                            podcast =
+                                podcastRun?.navigationEndpoint?.browseEndpoint?.browseId?.let { id ->
+                                    Album(name = podcastRun.text, id = id)
+                                },
+                            duration = duration,
+                            thumbnail = thumbnail,
+                            explicit = explicit,
+                            endpoint = watchEndpoint,
+                        )
+                    } else {
+                        SongItem(
+                            id = watchEndpoint.videoId,
+                            title = title,
+                            artists = PageHelper.extractArtists(subtitleRuns),
+                            album =
+                                albumRun?.navigationEndpoint?.browseEndpoint?.browseId?.let { id ->
+                                    Album(name = albumRun.text, id = id)
+                                },
+                            duration = duration,
+                            thumbnail = thumbnail,
+                            explicit = explicit,
+                            endpoint = watchEndpoint,
+                            musicVideoType = onTap.musicVideoType,
+                        )
+                    }
                 }
 
-                renderer.onTap.browseEndpoint?.isArtistEndpoint == true -> {
+                browseEndpoint?.isArtistEndpoint == true -> {
                     ArtistItem(
-                        id = renderer.onTap.browseEndpoint.browseId,
-                        title =
-                            renderer.title.runs
-                                ?.firstOrNull()
-                                ?.text ?: return null,
-                        thumbnail = renderer.thumbnail.getThumbnailUrl() ?: return null,
+                        id = browseEndpoint.browseId,
+                        title = title,
+                        thumbnail = thumbnail,
                         shuffleEndpoint =
                             renderer.buttons
                                 .find { it.buttonRenderer.icon?.iconType == "MUSIC_SHUFFLE" }
                                 ?.buttonRenderer
-                                ?.command
-                                ?.watchPlaylistEndpoint ?: return null,
+                                ?.navigationEndpoint
+                                ?.watchPlaylistEndpoint
+                                ?: renderer.buttons
+                                    .find { it.buttonRenderer.icon?.iconType == "PLAY_ARROW" }
+                                    ?.buttonRenderer
+                                    ?.navigationEndpoint
+                                    ?.watchPlaylistEndpoint,
                         radioEndpoint =
                             renderer.buttons
                                 .find { it.buttonRenderer.icon?.iconType == "MIX" }
                                 ?.buttonRenderer
-                                ?.command
-                                ?.watchPlaylistEndpoint ?: return null,
+                                ?.navigationEndpoint
+                                ?.watchPlaylistEndpoint,
                     )
                 }
 
-                renderer.onTap.browseEndpoint?.isAlbumEndpoint == true -> {
+                browseEndpoint?.isAlbumEndpoint == true -> {
                     AlbumItem(
-                        browseId = renderer.onTap.browseEndpoint.browseId,
+                        browseId = browseEndpoint.browseId,
                         playlistId =
                             renderer.buttons
                                 .firstOrNull()
                                 ?.buttonRenderer
-                                ?.command
-                                ?.anyWatchEndpoint
-                                ?.playlistId ?: return null,
-                        title =
-                            renderer.title.runs
-                                ?.firstOrNull()
-                                ?.text ?: return null,
-                        artists = PageHelper.extractArtists(renderer.subtitle.runs),
-                        year = null,
-                        thumbnail = renderer.thumbnail.getThumbnailUrl() ?: return null,
-                        explicit =
-                            renderer.subtitleBadges?.find {
-                                it.musicInlineBadgeRenderer?.icon?.iconType == "MUSIC_EXPLICIT_BADGE"
-                            } != null,
+                                ?.navigationEndpoint
+                                ?.watchPlaylistEndpoint
+                                ?.playlistId
+                                ?: browseEndpoint.browseId,
+                        title = title,
+                        artists = PageHelper.extractArtists(subtitleRuns).takeIf { it.isNotEmpty() },
+                        year = subtitleRuns?.lastOrNull()?.text?.toIntOrNull(),
+                        thumbnail = thumbnail,
+                        explicit = explicit,
                     )
                 }
 
-                renderer.onTap.browseEndpoint?.isPlaylistEndpoint == true -> {
-                    PlaylistItem(
-                        id =
-                            renderer.onTap.browseEndpoint.browseId
-                                .removePrefix("VL"),
-                        title =
-                            renderer.header?.musicCardShelfHeaderBasicRenderer?.title?.runs
-                                ?.joinToString(separator = "") { it.text }
-                                ?: return null,
-                        author = PlaylistPage.ownerFromByline(renderer.subtitle.runs),
-                        songCountText = null,
-                        thumbnail = renderer.thumbnail.getThumbnailUrl() ?: return null,
-                        playEndpoint =
-                            renderer.buttons
-                                .find { it.buttonRenderer.icon?.iconType == "PLAY_ARROW" }
-                                ?.buttonRenderer
-                                ?.command
-                                ?.watchPlaylistEndpoint
-                                ?: return null,
-                        shuffleEndpoint =
-                            renderer.buttons
-                                .find { it.buttonRenderer.icon?.iconType == "MUSIC_SHUFFLE" }
-                                ?.buttonRenderer
-                                ?.command
-                                ?.watchPlaylistEndpoint
-                                ?: return null,
-                        radioEndpoint = null,
-                    )
-                }
-
-                renderer.onTap.browseEndpoint?.isPodcastEndpoint == true -> {
+                browseEndpoint?.isPodcastEndpoint == true -> {
                     PodcastItem(
-                        id = renderer.onTap.browseEndpoint.browseId,
-                        title =
-                            renderer.header?.musicCardShelfHeaderBasicRenderer?.title?.runs
-                                ?.joinToString(separator = "") { it.text }
-                                ?: return null,
-                        author = PodcastPage.extractPodcastByline(renderer.subtitle.runs).firstOrNull(),
-                        episodeCountText = null,
-                        thumbnail = renderer.thumbnail.getThumbnailUrl() ?: return null,
+                        id = browseEndpoint.browseId,
+                        title = title,
+                        author =
+                            subtitleRuns?.lastOrNull()?.let {
+                                Artist(name = it.text, id = it.navigationEndpoint?.browseEndpoint?.browseId)
+                            },
+                        thumbnail = thumbnail,
                         playEndpoint =
                             renderer.buttons
-                                .find { it.buttonRenderer.icon?.iconType == "PLAY_ARROW" }
+                                .firstOrNull()
                                 ?.buttonRenderer
-                                ?.command
+                                ?.navigationEndpoint
                                 ?.watchPlaylistEndpoint,
-                        shuffleEndpoint =
+                    )
+                }
+
+                browseEndpoint?.isPlaylistEndpoint == true -> {
+                    PlaylistItem(
+                        id = browseEndpoint.browseId.removePrefix("VL"),
+                        title = title,
+                        author =
+                            subtitleGroups
+                                ?.getOrNull(1)
+                                ?.firstOrNull()
+                                ?.let { Artist(name = it.text, id = it.navigationEndpoint?.browseEndpoint?.browseId) },
+                        songCountText = subtitleRuns?.lastOrNull()?.text,
+                        thumbnail = thumbnail,
+                        playEndpoint =
                             renderer.buttons
-                                .find { it.buttonRenderer.icon?.iconType == "MUSIC_SHUFFLE" }
+                                .firstOrNull()
                                 ?.buttonRenderer
-                                ?.command
+                                ?.navigationEndpoint
                                 ?.watchPlaylistEndpoint,
+                        shuffleEndpoint = null,
+                        radioEndpoint = null,
                     )
                 }
 

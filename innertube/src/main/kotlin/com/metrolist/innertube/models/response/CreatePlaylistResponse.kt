@@ -4,5 +4,6 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 data class CreatePlaylistResponse(
-    val playlistId: String
+    val status: String? = null,
+    val playlistId: String,
 )

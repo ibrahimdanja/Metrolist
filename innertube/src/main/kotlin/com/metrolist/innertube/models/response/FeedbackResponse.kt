@@ -4,10 +4,10 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 data class FeedbackResponse(
-    val feedbackResponses: List<Status>,
+    val feedbackResponses: List<FeedbackResponseItem> = emptyList(),
 ) {
     @Serializable
-    data class Status(
-        val isProcessed: Boolean,
+    data class FeedbackResponseItem(
+        val isProcessed: Boolean = false,
     )
 }

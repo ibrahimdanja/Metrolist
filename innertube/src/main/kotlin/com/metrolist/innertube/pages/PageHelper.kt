@@ -1,130 +1,43 @@
 package com.metrolist.innertube.pages
 
 import com.metrolist.innertube.models.Artist
-import com.metrolist.innertube.models.BrowseEndpoint.BrowseEndpointContextSupportedConfigs.BrowseEndpointContextMusicConfig.Companion.MUSIC_PAGE_TYPE_ARTIST
-import com.metrolist.innertube.models.BrowseEndpoint.BrowseEndpointContextSupportedConfigs.BrowseEndpointContextMusicConfig.Companion.MUSIC_PAGE_TYPE_LIBRARY_ARTIST
-import com.metrolist.innertube.models.BrowseEndpoint.BrowseEndpointContextSupportedConfigs.BrowseEndpointContextMusicConfig.Companion.MUSIC_PAGE_TYPE_USER_CHANNEL
+import com.metrolist.innertube.models.ArtistConjunctions
 import com.metrolist.innertube.models.Menu
-import com.metrolist.innertube.models.MusicResponsiveListItemRenderer.FlexColumn
 import com.metrolist.innertube.models.Run
-import com.metrolist.innertube.utils.parseTime
+import com.metrolist.innertube.models.splitBySeparator
 
 object PageHelper {
-    // Icon types for library management (YouTube changed these in Feb 2026)
-    // Old icons: LIBRARY_ADD (not in library), LIBRARY_SAVED/LIBRARY_REMOVE (in library)
-    // New icons: BOOKMARK_BORDER (not in library), BOOKMARK (in library)
-    // Note: KEEP/KEEP_OFF are for "Pin to Listen Again" - different from library!
-    private val LIBRARY_ADD_ICONS = setOf("LIBRARY_ADD", "BOOKMARK_BORDER")
-    private val LIBRARY_SAVED_ICONS = setOf("LIBRARY_SAVED", "BOOKMARK", "LIBRARY_REMOVE")
-    private val ALL_LIBRARY_ICONS = LIBRARY_ADD_ICONS + LIBRARY_SAVED_ICONS
-
-    /**
-     * Data class to hold both library feedback tokens extracted from a menu
-     */
     data class LibraryFeedbackTokens(
-        val addToken: String?, // Token to add song to library (from BOOKMARK_BORDER)
-        val removeToken: String?, // Token to remove song from library (from BOOKMARK)
+        val addToken: String?,
+        val removeToken: String?,
     )
 
-    /**
-     * Check if an icon type is a library-related icon (for filtering menu items)
-     * Excludes KEEP/KEEP_OFF which are for "Pin to Listen Again"
-     */
-    fun isLibraryIcon(iconType: String?): Boolean {
-        if (iconType == null) return false
-        // Exclude KEEP/KEEP_OFF (Listen Again pins)
-        if (iconType == "KEEP" || iconType == "KEEP_OFF") return false
-        return iconType in ALL_LIBRARY_ICONS || iconType.startsWith("LIBRARY_")
-    }
+    private val libraryAddIcons = setOf("BOOKMARK_BORDER", "LIBRARY_ADD")
+    private val libraryRemoveIcons = setOf("BOOKMARK", "LIBRARY_SAVED", "LIBRARY_REMOVE")
 
-    /**
-     * Check if an icon type indicates the song is NOT in library (add state)
-     */
-    fun isAddLibraryIcon(iconType: String?): Boolean = iconType in LIBRARY_ADD_ICONS
+    fun isLibraryIcon(iconType: String?): Boolean =
+        iconType != null && (iconType in libraryAddIcons || iconType in libraryRemoveIcons)
 
-    /**
-     * Check if an icon type indicates the song IS in library (saved/remove state)
-     */
-    fun isSavedLibraryIcon(iconType: String?): Boolean = iconType in LIBRARY_SAVED_ICONS
+    fun isAddLibraryIcon(iconType: String?): Boolean =
+        iconType != null && iconType in libraryAddIcons
 
-    fun extractRuns(
-        columns: List<FlexColumn>,
-        typeLike: String,
-    ): List<Run> {
-        val filteredRuns = mutableListOf<Run>()
-        for (column in columns) {
-            val runs =
-                column.musicResponsiveListItemFlexColumnRenderer.text?.runs
-                    ?: continue
-
-            for (run in runs) {
-                val typeStr =
-                    run.navigationEndpoint
-                        ?.watchEndpoint
-                        ?.watchEndpointMusicSupportedConfigs
-                        ?.watchEndpointMusicConfig
-                        ?.musicVideoType
-                        ?: run.navigationEndpoint
-                            ?.browseEndpoint
-                            ?.browseEndpointContextSupportedConfigs
-                            ?.browseEndpointContextMusicConfig
-                            ?.pageType
-                        ?: continue
-
-                if (typeLike in typeStr) {
-                    filteredRuns.add(run)
-                }
-            }
-        }
-        return filteredRuns
-    }
-
-    /**
-     * Extract library feedback tokens from a list of menu items.
-     *
-     * This function iterates through ALL toggle menu items and extracts tokens
-     * based on their icon types, ensuring we don't confuse library tokens with
-     * "Pin to Listen Again" tokens (KEEP/KEEP_OFF).
-     *
-     * YouTube's icon system (Feb 2026):
-     * - BOOKMARK_BORDER: Song NOT in library -> defaultToken = ADD, toggledToken = REMOVE
-     * - BOOKMARK: Song IS in library -> defaultToken = REMOVE, toggledToken = ADD
-     * - KEEP/KEEP_OFF: "Pin to Listen Again" - COMPLETELY DIFFERENT, must be ignored!
-     *
-     * @param menuItems The list of menu items to search through
-     * @return LibraryFeedbackTokens containing both add and remove tokens
-     */
-    fun extractLibraryTokensFromMenuItems(menuItems: List<Menu.MenuRenderer.Item>?): LibraryFeedbackTokens {
-        if (menuItems == null) return LibraryFeedbackTokens(null, null)
-
+    fun extractLibraryTokensFromMenuItems(
+        items: List<Menu.MenuRenderer.Item>?,
+    ): LibraryFeedbackTokens {
         var addToken: String? = null
         var removeToken: String? = null
 
-        for (item in menuItems) {
-            val toggleRenderer = item.toggleMenuServiceItemRenderer ?: continue
-            val iconType = toggleRenderer.defaultIcon.iconType
-
-            // Skip KEEP/KEEP_OFF icons (Pin to Listen Again) - these are NOT library actions
-            if (iconType == "KEEP" || iconType == "KEEP_OFF") continue
-
-            // Only process library-related icons
-            if (!isLibraryIcon(iconType)) continue
-
-            val defaultToken = toggleRenderer.defaultServiceEndpoint.feedbackEndpoint?.feedbackToken
-            val toggledToken = toggleRenderer.toggledServiceEndpoint?.feedbackEndpoint?.feedbackToken
-
-            // Determine which token is which based on icon type
-            when {
-                isAddLibraryIcon(iconType) -> {
-                    // BOOKMARK_BORDER or LIBRARY_ADD: default=add, toggled=remove
-                    if (addToken == null) addToken = defaultToken
-                    if (removeToken == null) removeToken = toggledToken
-                }
-
-                isSavedLibraryIcon(iconType) -> {
-                    // BOOKMARK or LIBRARY_SAVED/REMOVE: default=remove, toggled=add
-                    if (removeToken == null) removeToken = defaultToken
-                    if (addToken == null) addToken = toggledToken
+        items?.forEach { item ->
+            val toggle = item.toggleMenuServiceItemRenderer
+            if (toggle != null && isLibraryIcon(toggle.defaultIcon.iconType)) {
+                val defaultToken = toggle.defaultServiceEndpoint.feedbackEndpoint?.feedbackToken
+                val toggledToken = toggle.toggledServiceEndpoint?.feedbackEndpoint?.feedbackToken
+                if (isAddLibraryIcon(toggle.defaultIcon.iconType)) {
+                    if (defaultToken != null) addToken = defaultToken
+                    if (toggledToken != null) removeToken = toggledToken
+                } else {
+                    if (defaultToken != null) removeToken = defaultToken
+                    if (toggledToken != null) addToken = toggledToken
                 }
             }
         }
@@ -132,29 +45,55 @@ object PageHelper {
         return LibraryFeedbackTokens(addToken, removeToken)
     }
 
-    fun extractArtists(runs: List<Run>?): List<Artist> =
-        runs.orEmpty().mapNotNull { run ->
-            val endpoint = run.navigationEndpoint?.browseEndpoint ?: return@mapNotNull null
-            val pageType = endpoint.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType
-            if (run.text.isBlank() ||
-                !(
-                    pageType == MUSIC_PAGE_TYPE_ARTIST || pageType == MUSIC_PAGE_TYPE_LIBRARY_ARTIST ||
-                        pageType == MUSIC_PAGE_TYPE_USER_CHANNEL || pageType == null && endpoint.browseId.startsWith("UC")
-                )
-            ) {
-                null
-            } else {
-                Artist(run.text.trim(), endpoint.browseId)
+    private val defaultSeparators = setOf(",", "&", "and", "feat.", "ft.", "with", "x", "•", "·")
+    private val nonArtistTypes = setOf(
+        "song", "video", "album", "single", "ep", "playlist", "artist", "podcast", "episode", "profile", "live",
+    )
+    private val durationRegex = Regex("""^\d{1,2}:\d{2}(:\d{2})?$""")
+    private val yearRegex = Regex("""^\d{4}$""")
+    private val statRegex = Regex("""(?i).*\b(views?|plays?|listeners?|subscribers?|songs?|tracks?|episodes?|hours?|minutes?)\b.*""")
+
+    fun extractArtists(runs: List<Run>?): List<Artist> {
+        if (runs.isNullOrEmpty()) return emptyList()
+
+        val groups = runs.splitBySeparator()
+        val artists = mutableListOf<Artist>()
+
+        for (group in groups) {
+            val groupText = group.joinToString("") { it.text }.trim()
+            if (groupText.isEmpty()) continue
+            val lower = groupText.lowercase()
+            if (lower in nonArtistTypes) continue
+            if (durationRegex.matches(groupText) || yearRegex.matches(groupText) || statRegex.matches(groupText)) continue
+
+            // Prefer extracting individual linked or separator-split runs inside the first valid artist group
+            var foundLinkedOrText = false
+            for (run in group) {
+                val text = run.text.trim()
+                if (text.isEmpty()) continue
+                val textLower = text.lowercase()
+                if (text == "," || text == "&" || textLower in defaultSeparators || text in ArtistConjunctions.conjunctions) {
+                    continue
+                }
+                if (run.navigationEndpoint?.browseEndpoint != null) {
+                    val endpoint = run.navigationEndpoint.browseEndpoint
+                    if (endpoint.isAlbumEndpoint || endpoint.isPlaylistEndpoint) {
+                        continue
+                    }
+                    artists.add(Artist(name = run.text, id = endpoint.browseId))
+                    foundLinkedOrText = true
+                } else if (textLower !in nonArtistTypes &&
+                    !durationRegex.matches(text) &&
+                    !yearRegex.matches(text) &&
+                    !statRegex.matches(text)
+                ) {
+                    artists.add(Artist(name = run.text, id = null))
+                    foundLinkedOrText = true
+                }
             }
+            if (foundLinkedOrText) break
         }
 
-    fun extractDuration(runs: List<Run>?): Int? =
-        runs.orEmpty().firstNotNullOfOrNull { run ->
-            run.text
-                .trim()
-                .takeIf { it.isDurationText() }
-                ?.parseTime()
-        }
-
-    private fun String.isDurationText(): Boolean = matches(Regex("""\d{1,2}[:.,]\d{2}(?:[:.,]\d{2})?"""))
+        return artists
+    }
 }

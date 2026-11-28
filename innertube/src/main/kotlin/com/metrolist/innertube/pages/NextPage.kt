@@ -14,56 +14,47 @@ data class NextResult(
     val currentIndex: Int? = null,
     val lyricsEndpoint: BrowseEndpoint? = null,
     val relatedEndpoint: BrowseEndpoint? = null,
-    val continuation: String?,
-    val endpoint: WatchEndpoint, // current or continuation next endpoint
+    val continuation: String? = null,
+    val endpoint: WatchEndpoint,
 )
 
 object NextPage {
     fun fromPlaylistPanelVideoRenderer(renderer: PlaylistPanelVideoRenderer): SongItem? {
-        val longByLineRuns = renderer.longBylineText?.runs?.splitBySeparator() ?: return null
-
-        // Extract library tokens using the new method that properly handles multiple toggle items
+        val videoId = renderer.videoId ?: return null
+        val title = renderer.title?.runs?.firstOrNull()?.text ?: return null
+        val bylineRuns = renderer.longBylineText?.runs ?: renderer.shortBylineText?.runs
+        val bylineGroups = bylineRuns?.splitBySeparator()
+        val albumRun =
+            bylineGroups
+                ?.getOrNull(1)
+                ?.firstOrNull { it.navigationEndpoint?.browseEndpoint?.isAlbumEndpoint == true }
+                ?: bylineRuns?.firstOrNull { it.navigationEndpoint?.browseEndpoint?.isAlbumEndpoint == true }
         val libraryTokens = PageHelper.extractLibraryTokensFromMenuItems(renderer.menu?.menuRenderer?.items)
+        val isEpisode =
+            bylineRuns?.any {
+                it.navigationEndpoint?.browseEndpoint?.isPodcastEndpoint == true
+            } == true
 
         return SongItem(
-            id = renderer.videoId
-                ?: renderer.navigationEndpoint.watchEndpoint?.videoId
-                ?: return null,
-            title =
-                renderer.title
-                    ?.runs
-                    ?.firstOrNull()
-                    ?.text ?: return null,
-            artists = PageHelper.extractArtists(renderer.longBylineText.runs),
+            id = videoId,
+            title = title,
+            artists = PageHelper.extractArtists(bylineRuns),
             album =
-                longByLineRuns
-                    .getOrNull(1)
-                    ?.firstOrNull()
-                    ?.takeIf {
-                        it.navigationEndpoint?.browseEndpoint != null
-                    }?.let {
-                        Album(
-                            name = it.text,
-                            id = it.navigationEndpoint?.browseEndpoint?.browseId!!,
-                        )
-                    },
-            duration =
-                renderer.lengthText
-                    ?.runs
-                    ?.firstOrNull()
-                    ?.text
-                    ?.parseTime() ?: return null,
-            musicVideoType = renderer.navigationEndpoint.musicVideoType,
-            thumbnail =
-                renderer.thumbnail.thumbnails
-                    .lastOrNull()
-                    ?.url ?: return null,
+                albumRun?.navigationEndpoint?.browseEndpoint?.browseId?.let { id ->
+                    Album(name = albumRun.text, id = id)
+                },
+            duration = renderer.lengthText?.runs?.firstOrNull()?.text?.parseTime(),
+            thumbnail = renderer.thumbnail.thumbnails.lastOrNull()?.url ?: return null,
             explicit =
-                renderer.badges?.find {
+                renderer.badges?.any {
                     it.musicInlineBadgeRenderer?.icon?.iconType == "MUSIC_EXPLICIT_BADGE"
-                } != null,
+                } == true,
+            endpoint = renderer.navigationEndpoint.watchEndpoint ?: WatchEndpoint(videoId = videoId),
+            setVideoId = renderer.playlistSetVideoId,
             libraryAddToken = libraryTokens.addToken,
-            libraryRemoveToken = libraryTokens.removeToken
+            libraryRemoveToken = libraryTokens.removeToken,
+            musicVideoType = renderer.navigationEndpoint.musicVideoType,
+            isEpisode = isEpisode,
         )
     }
 }

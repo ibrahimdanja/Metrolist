@@ -9,12 +9,13 @@ import android.content.Context
 import androidx.media3.database.DatabaseProvider
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.cache.Cache
-import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import com.metrolist.music.constants.MaxSongCacheSizeKey
 import com.metrolist.music.db.InternalDatabase
 import com.metrolist.music.db.MusicDatabase
+import com.metrolist.music.integration.cachemusic.LeaseAwareCacheEvictor
+import com.metrolist.music.integration.cachemusic.ReaderLeaseManager
 import com.metrolist.music.listentogether.ListenTogetherClient
 import com.metrolist.music.listentogether.ListenTogetherManager
 import com.metrolist.music.utils.dataStore
@@ -70,11 +71,12 @@ object AppModule {
     fun providePlayerCache(
         @ApplicationContext context: Context,
         databaseProvider: DatabaseProvider,
+        readerLeaseManager: ReaderLeaseManager,
     ): Cache {
         val cacheSize = context.dataStore[MaxSongCacheSizeKey] ?: 1024
         val evictor = when (cacheSize) {
             -1 -> NoOpCacheEvictor()
-            else -> LeastRecentlyUsedCacheEvictor(cacheSize * 1024 * 1024L)
+            else -> LeaseAwareCacheEvictor(cacheSize * 1024 * 1024L, readerLeaseManager)
         }
         return SimpleCache(
             context.filesDir.resolve("exoplayer"),

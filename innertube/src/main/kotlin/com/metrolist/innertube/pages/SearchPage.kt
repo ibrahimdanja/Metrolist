@@ -4,7 +4,6 @@ import com.metrolist.innertube.models.Album
 import com.metrolist.innertube.models.AlbumItem
 import com.metrolist.innertube.models.Artist
 import com.metrolist.innertube.models.ArtistItem
-import com.metrolist.innertube.models.BrowseEndpoint.BrowseEndpointContextSupportedConfigs.BrowseEndpointContextMusicConfig.Companion.MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE
 import com.metrolist.innertube.models.EpisodeItem
 import com.metrolist.innertube.models.MusicResponsiveListItemRenderer
 import com.metrolist.innertube.models.PlaylistItem
@@ -21,344 +20,253 @@ data class SearchResult(
 
 object SearchPage {
     fun toYTItem(
-        renderer: MusicResponsiveListItemRenderer,
-        fallbackArtists: List<Artist> = emptyList(),
+        renderer: MusicResponsiveListItemRenderer?,
+        defaultArtists: List<Artist>? = null,
     ): YTItem? {
-        val secondaryLine =
+        if (renderer == null) return null
+        val title =
+            renderer.flexColumns
+                .getOrNull(0)
+                ?.musicResponsiveListItemFlexColumnRenderer
+                ?.text
+                ?.runs
+                ?.firstOrNull()
+                ?.text ?: return null
+        val secondaryRuns =
             renderer.flexColumns
                 .getOrNull(1)
                 ?.musicResponsiveListItemFlexColumnRenderer
                 ?.text
                 ?.runs
-                ?.splitBySeparator()
-                .orEmpty()
+        val thumbnail = renderer.thumbnail?.getThumbnailUrl()
+        val explicit =
+            renderer.badges?.any {
+                it.musicInlineBadgeRenderer?.icon?.iconType == "MUSIC_EXPLICIT_BADGE"
+            } == true
+
         return when {
-            // CRITICAL: Check isEpisode BEFORE isSong — both can match isSong (watchEndpoint or
-            // null navigationEndpoint), so episodes must be identified first.
+            renderer.isPodcast -> {
+                val browseId = renderer.navigationEndpoint?.browseEndpoint?.browseId ?: return null
+                PodcastItem(
+                    id = browseId,
+                    title = title,
+                    author =
+                        secondaryRuns
+                            ?.splitBySeparator()
+                            ?.lastOrNull()
+                            ?.firstOrNull()
+                            ?.let { Artist(name = it.text, id = it.navigationEndpoint?.browseEndpoint?.browseId) },
+                    thumbnail = thumbnail,
+                    playEndpoint =
+                        renderer.overlay
+                            ?.musicItemThumbnailOverlayRenderer
+                            ?.content
+                            ?.musicPlayButtonRenderer
+                            ?.playNavigationEndpoint
+                            ?.watchPlaylistEndpoint,
+                    shuffleEndpoint =
+                        renderer.menu
+                            ?.menuRenderer
+                            ?.items
+                            ?.find { it.menuNavigationItemRenderer?.icon?.iconType == "MUSIC_SHUFFLE" }
+                            ?.menuNavigationItemRenderer
+                            ?.navigationEndpoint
+                            ?.watchPlaylistEndpoint,
+                )
+            }
+
             renderer.isEpisode -> {
+                val videoId = renderer.videoId ?: return null
                 val libraryTokens = PageHelper.extractLibraryTokensFromMenuItems(renderer.menu?.menuRenderer?.items)
-
-                // The subtitle line structure differs between filtered and unfiltered search:
-                //   Unfiltered: ["Episode", "·", "Jan 2025", "·", "Podcast Name", "·", "1:00:00"]
-                //     → secondaryLine = [["Episode"], ["Jan 2025"], ["Podcast Name"], ["1:00:00"]]
-                //   Filtered:   ["Jan 2025", "·", "Podcast Name"]
-                //     → secondaryLine = [["Jan 2025"], ["Podcast Name"]]
-                //
-                // Strategy: locate the podcast section by its PODCAST_SHOW_DETAIL_PAGE link;
-                // the date is in the section immediately before it.
-                val podcastSectionIndex = secondaryLine.indexOfFirst { section ->
-                    section.any { run ->
-                        run.navigationEndpoint?.browseEndpoint
-                            ?.browseEndpointContextSupportedConfigs
-                            ?.browseEndpointContextMusicConfig
-                            ?.pageType == MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE
+                val podcastRun =
+                    secondaryRuns?.firstOrNull {
+                        it.navigationEndpoint?.browseEndpoint?.isPodcastEndpoint == true
                     }
-                }
-
-                val podcast = if (podcastSectionIndex >= 0) {
-                    secondaryLine[podcastSectionIndex].firstOrNull()?.let { run ->
-                        Album(
-                            name = run.text,
-                            id = run.navigationEndpoint?.browseEndpoint?.browseId ?: return null,
-                        )
-                    }
-                } else null
-
-                val publishDateText = if (podcastSectionIndex > 0)
-                    secondaryLine.getOrNull(podcastSectionIndex - 1)?.firstOrNull()?.text
-                else null
-
+                val duration =
+                    renderer.fixedColumns
+                        ?.firstOrNull()
+                        ?.musicResponsiveListItemFlexColumnRenderer
+                        ?.text
+                        ?.runs
+                        ?.firstOrNull()
+                        ?.text
+                        ?.parseTime()
+                        ?: secondaryRuns?.lastOrNull()?.text?.parseTime()
                 EpisodeItem(
-                    id = renderer.playlistItemData?.videoId
-                        ?: renderer.navigationEndpoint?.watchEndpoint?.videoId
-                        ?: renderer.overlay?.musicItemThumbnailOverlayRenderer
-                            ?.content?.musicPlayButtonRenderer
-                            ?.playNavigationEndpoint?.watchEndpoint?.videoId
-                        ?: renderer.flexColumns.firstOrNull()
-                            ?.musicResponsiveListItemFlexColumnRenderer
-                            ?.text?.runs?.firstOrNull()
-                            ?.navigationEndpoint?.watchEndpoint?.videoId
-                        ?: return null,
-                    title =
-                        renderer.flexColumns
-                            .firstOrNull()
-                            ?.musicResponsiveListItemFlexColumnRenderer
-                            ?.text
-                            ?.runs
-                            ?.firstOrNull()
-                            ?.text ?: return null,
-                    author = null,
-                    podcast = podcast,
-                    duration =
-                        secondaryLine
-                            .lastOrNull()
-                            ?.firstOrNull()
-                            ?.text
-                            ?.parseTime(),
-                    publishDateText = publishDateText,
-                    thumbnail = renderer.thumbnail?.getThumbnailUrl() ?: return null,
-                    explicit =
-                        renderer.badges?.find {
-                            it.musicInlineBadgeRenderer?.icon?.iconType == "MUSIC_EXPLICIT_BADGE"
-                        } != null,
-                    // In filtered search the overlay play button may be absent; fall back to the
-                    // item's own watchEndpoint so the episode is always playable.
-                    endpoint = renderer.overlay
+                    id = videoId,
+                    title = title,
+                    author =
+                        podcastRun?.let {
+                            Artist(name = it.text, id = it.navigationEndpoint?.browseEndpoint?.browseId)
+                        } ?: defaultArtists?.firstOrNull(),
+                    podcast =
+                        podcastRun?.navigationEndpoint?.browseEndpoint?.browseId?.let { id ->
+                            Album(name = podcastRun.text, id = id)
+                        },
+                    duration = duration,
+                    publishDateText = secondaryRuns?.splitBySeparator()?.firstOrNull()?.firstOrNull()?.text,
+                    thumbnail = thumbnail ?: return null,
+                    explicit = explicit,
+                    endpoint =
+                        renderer.overlay
+                            ?.musicItemThumbnailOverlayRenderer
+                            ?.content
+                            ?.musicPlayButtonRenderer
+                            ?.playNavigationEndpoint
+                            ?.watchEndpoint
+                            ?: renderer.navigationEndpoint?.watchEndpoint,
+                    libraryAddToken = libraryTokens.addToken,
+                    libraryRemoveToken = libraryTokens.removeToken,
+                )
+            }
+
+            renderer.isAlbum -> {
+                val browseId = renderer.navigationEndpoint?.browseEndpoint?.browseId ?: return null
+                val playlistId =
+                    renderer.overlay
                         ?.musicItemThumbnailOverlayRenderer
                         ?.content
                         ?.musicPlayButtonRenderer
                         ?.playNavigationEndpoint
-                        ?.watchEndpoint
-                        ?: renderer.navigationEndpoint?.watchEndpoint,
-                    libraryAddToken = libraryTokens.addToken,
-                    libraryRemoveToken = libraryTokens.removeToken,
+                        ?.watchPlaylistEndpoint
+                        ?.playlistId
+                        ?: browseId
+                val artists = PageHelper.extractArtists(secondaryRuns).ifEmpty { defaultArtists.orEmpty() }
+                AlbumItem(
+                    browseId = browseId,
+                    playlistId = playlistId,
+                    title = title,
+                    artists = artists.takeIf { it.isNotEmpty() },
+                    year = secondaryRuns?.lastOrNull()?.text?.toIntOrNull(),
+                    thumbnail = thumbnail ?: return null,
+                    explicit = explicit,
                 )
             }
-            renderer.isSong -> {
-                val libraryTokens = PageHelper.extractLibraryTokensFromMenuItems(renderer.menu?.menuRenderer?.items)
-                val metadataRuns = renderer.flexColumns
-                    .drop(1)
-                    .flatMap { it.musicResponsiveListItemFlexColumnRenderer.text?.runs.orEmpty() }
-                val artists = PageHelper.extractArtists(metadataRuns).ifEmpty { fallbackArtists }
-                val albumRun = PageHelper.extractRuns(renderer.flexColumns, "MUSIC_PAGE_TYPE_ALBUM").firstOrNull()
 
-                SongItem(
-                    id = renderer.playlistItemData?.videoId
-                        ?: renderer.navigationEndpoint?.watchEndpoint?.videoId
-                        ?: renderer.overlay?.musicItemThumbnailOverlayRenderer
-                            ?.content?.musicPlayButtonRenderer
-                            ?.playNavigationEndpoint?.watchEndpoint?.videoId
-                        ?: renderer.flexColumns.firstOrNull()
-                            ?.musicResponsiveListItemFlexColumnRenderer
-                            ?.text?.runs?.firstOrNull()
-                            ?.navigationEndpoint?.watchEndpoint?.videoId
-                        ?: return null,
-                    title =
-                        renderer.flexColumns
-                            .firstOrNull()
-                            ?.musicResponsiveListItemFlexColumnRenderer
-                            ?.text
-                            ?.runs
+            renderer.isPlaylist -> {
+                val browseId = renderer.navigationEndpoint?.browseEndpoint?.browseId ?: return null
+                val groups = secondaryRuns?.splitBySeparator().orEmpty()
+                val authorRun =
+                    groups
+                        .find { group -> group.any { it.navigationEndpoint?.browseEndpoint != null } }
+                        ?.firstOrNull()
+                        ?: groups.getOrNull(1)?.firstOrNull()
+                PlaylistItem(
+                    id = browseId.removePrefix("VL"),
+                    title = title,
+                    author =
+                        authorRun?.let {
+                            Artist(name = it.text, id = it.navigationEndpoint?.browseEndpoint?.browseId)
+                        } ?: defaultArtists?.firstOrNull(),
+                    songCountText = secondaryRuns?.lastOrNull()?.text,
+                    thumbnail = thumbnail,
+                    playEndpoint =
+                        renderer.overlay
+                            ?.musicItemThumbnailOverlayRenderer
+                            ?.content
+                            ?.musicPlayButtonRenderer
+                            ?.playNavigationEndpoint
+                            ?.watchPlaylistEndpoint,
+                    shuffleEndpoint =
+                        renderer.menu
+                            ?.menuRenderer
+                            ?.items
+                            ?.find { it.menuNavigationItemRenderer?.icon?.iconType == "MUSIC_SHUFFLE" }
+                            ?.menuNavigationItemRenderer
+                            ?.navigationEndpoint
+                            ?.watchPlaylistEndpoint,
+                    radioEndpoint =
+                        renderer.menu
+                            ?.menuRenderer
+                            ?.items
+                            ?.find { it.menuNavigationItemRenderer?.icon?.iconType == "MIX" }
+                            ?.menuNavigationItemRenderer
+                            ?.navigationEndpoint
+                            ?.watchPlaylistEndpoint,
+                )
+            }
+
+            renderer.isArtist || renderer.isUserChannel -> {
+                val browseId = renderer.navigationEndpoint?.browseEndpoint?.browseId ?: return null
+                ArtistItem(
+                    id = browseId,
+                    title = title,
+                    thumbnail = thumbnail,
+                    shuffleEndpoint =
+                        renderer.menu
+                            ?.menuRenderer
+                            ?.items
+                            ?.find { it.menuNavigationItemRenderer?.icon?.iconType == "MUSIC_SHUFFLE" }
+                            ?.menuNavigationItemRenderer
+                            ?.navigationEndpoint
+                            ?.watchPlaylistEndpoint,
+                    radioEndpoint =
+                        renderer.menu
+                            ?.menuRenderer
+                            ?.items
+                            ?.find { it.menuNavigationItemRenderer?.icon?.iconType == "MIX" }
+                            ?.menuNavigationItemRenderer
+                            ?.navigationEndpoint
+                            ?.watchPlaylistEndpoint,
+                    isProfile = renderer.isUserChannel,
+                )
+            }
+
+            renderer.isSong -> {
+                val videoId = renderer.videoId ?: return null
+                val libraryTokens = PageHelper.extractLibraryTokensFromMenuItems(renderer.menu?.menuRenderer?.items)
+                val secondaryGroups = secondaryRuns?.splitBySeparator()
+                val albumRun =
+                    renderer.flexColumns
+                        .getOrNull(2)
+                        ?.musicResponsiveListItemFlexColumnRenderer
+                        ?.text
+                        ?.runs
+                        ?.firstOrNull()
+                        ?: secondaryGroups?.firstNotNullOfOrNull { group ->
+                            group.firstOrNull { it.navigationEndpoint?.browseEndpoint?.isAlbumEndpoint == true }
+                        }
+                val duration =
+                    renderer.fixedColumns
+                        ?.firstOrNull()
+                        ?.musicResponsiveListItemFlexColumnRenderer
+                        ?.text
+                        ?.runs
+                        ?.firstOrNull()
+                        ?.text
+                        ?.parseTime()
+                        ?: secondaryGroups
+                            ?.lastOrNull()
                             ?.firstOrNull()
-                            ?.text ?: return null,
+                            ?.text
+                            ?.parseTime()
+                val artists = PageHelper.extractArtists(secondaryRuns).ifEmpty { defaultArtists.orEmpty() }
+                SongItem(
+                    id = videoId,
+                    title = title,
                     artists = artists,
                     album =
-                        albumRun?.let {
-                            Album(
-                                name = it.text,
-                                id = it.navigationEndpoint?.browseEndpoint?.browseId ?: return@let null,
-                            )
+                        albumRun?.navigationEndpoint?.browseEndpoint?.browseId?.let { id ->
+                            Album(name = albumRun.text, id = id)
                         },
-                    duration = PageHelper.extractDuration(metadataRuns),
-                    musicVideoType = renderer.musicVideoType,
-                    thumbnail = renderer.thumbnail?.getThumbnailUrl() ?: return null,
-                    explicit =
-                        renderer.badges?.find {
-                            it.musicInlineBadgeRenderer?.icon?.iconType == "MUSIC_EXPLICIT_BADGE"
-                        } != null,
+                    duration = duration,
+                    thumbnail = thumbnail ?: return null,
+                    explicit = explicit,
+                    endpoint =
+                        renderer.overlay
+                            ?.musicItemThumbnailOverlayRenderer
+                            ?.content
+                            ?.musicPlayButtonRenderer
+                            ?.playNavigationEndpoint
+                            ?.watchEndpoint
+                            ?: renderer.navigationEndpoint?.watchEndpoint,
+                    setVideoId = renderer.playlistSetVideoId,
                     libraryAddToken = libraryTokens.addToken,
                     libraryRemoveToken = libraryTokens.removeToken,
-                    isEpisode = renderer.isEpisode
+                    musicVideoType = renderer.musicVideoType,
                 )
             }
-            renderer.isArtist -> {
-                ArtistItem(
-                    id = renderer.navigationEndpoint?.browseEndpoint?.browseId ?: return null,
-                    title =
-                        renderer.flexColumns
-                            .firstOrNull()
-                            ?.musicResponsiveListItemFlexColumnRenderer
-                            ?.text
-                            ?.runs
-                            ?.firstOrNull()
-                            ?.text
-                            ?: return null,
-                    thumbnail = renderer.thumbnail?.getThumbnailUrl() ?: return null,
-                    shuffleEndpoint =
-                        renderer.menu
-                            ?.menuRenderer
-                            ?.items
-                            ?.find { it.menuNavigationItemRenderer?.icon?.iconType == "MUSIC_SHUFFLE" }
-                            ?.menuNavigationItemRenderer
-                            ?.navigationEndpoint
-                            ?.watchPlaylistEndpoint ?: return null,
-                    radioEndpoint =
-                        renderer.menu.menuRenderer.items
-                            .find { it.menuNavigationItemRenderer?.icon?.iconType == "MIX" }
-                            ?.menuNavigationItemRenderer
-                            ?.navigationEndpoint
-                            ?.watchPlaylistEndpoint ?: return null,
-                )
-            }
-            renderer.isUserChannel -> {
-                ArtistItem(
-                    id = renderer.navigationEndpoint?.browseEndpoint?.browseId ?: return null,
-                    title =
-                        renderer.flexColumns
-                            .firstOrNull()
-                            ?.musicResponsiveListItemFlexColumnRenderer
-                            ?.text
-                            ?.runs
-                            ?.firstOrNull()
-                            ?.text
-                            ?: return null,
-                    thumbnail = renderer.thumbnail?.getThumbnailUrl() ?: return null,
-                    shuffleEndpoint = renderer.menu
-                        ?.menuRenderer
-                        ?.items
-                        ?.find { it.menuNavigationItemRenderer?.icon?.iconType == "MUSIC_SHUFFLE" }
-                        ?.menuNavigationItemRenderer
-                        ?.navigationEndpoint
-                        ?.watchPlaylistEndpoint,
-                    radioEndpoint = renderer.menu
-                        ?.menuRenderer
-                        ?.items
-                        ?.find { it.menuNavigationItemRenderer?.icon?.iconType == "MIX" }
-                        ?.menuNavigationItemRenderer
-                        ?.navigationEndpoint
-                        ?.watchPlaylistEndpoint,
-                    isProfile = true,
-                )
-            }
-            renderer.isAlbum -> {
-                AlbumItem(
-                    browseId = renderer.navigationEndpoint?.browseEndpoint?.browseId ?: return null,
-                    playlistId =
-                        renderer.overlay
-                            ?.musicItemThumbnailOverlayRenderer
-                            ?.content
-                            ?.musicPlayButtonRenderer
-                            ?.playNavigationEndpoint
-                            ?.anyWatchEndpoint
-                            ?.playlistId
-                            ?: return null,
-                    title =
-                        renderer.flexColumns
-                            .firstOrNull()
-                            ?.musicResponsiveListItemFlexColumnRenderer
-                            ?.text
-                            ?.runs
-                            ?.firstOrNull()
-                            ?.text ?: return null,
-                    artists = PageHelper.extractArtists(secondaryLine.getOrNull(1)),
-                    year =
-                        secondaryLine
-                            .getOrNull(2)
-                            ?.firstOrNull()
-                            ?.text
-                            ?.toIntOrNull(),
-                    thumbnail = renderer.thumbnail?.getThumbnailUrl() ?: return null,
-                    explicit =
-                        renderer.badges?.find {
-                            it.musicInlineBadgeRenderer?.icon?.iconType == "MUSIC_EXPLICIT_BADGE"
-                        } != null,
-                )
-            }
-            renderer.isPlaylist -> {
-                PlaylistItem(
-                    id =
-                        renderer.navigationEndpoint
-                            ?.browseEndpoint
-                            ?.browseId
-                            ?.removePrefix("VL") ?: return null,
-                    title =
-                        renderer.flexColumns
-                            .firstOrNull()
-                            ?.musicResponsiveListItemFlexColumnRenderer
-                            ?.text
-                            ?.runs
-                            ?.firstOrNull()
-                            ?.text ?: return null,
-                    author =
-                        PageHelper
-                            .extractArtists(
-                                renderer.flexColumns
-                                    .drop(1)
-                                    .flatMap {
-                                        it.musicResponsiveListItemFlexColumnRenderer.text
-                                            ?.runs
-                                            .orEmpty()
-                                    },
-                            ).firstOrNull() ?: PlaylistPage.ownerFromByline(secondaryLine.dropLast(1).lastOrNull()),
-                    songCountText =
-                        renderer.flexColumns
-                            .getOrNull(1)
-                            ?.musicResponsiveListItemFlexColumnRenderer
-                            ?.text
-                            ?.runs
-                            ?.lastOrNull()
-                            ?.text ?: return null,
-                    thumbnail = renderer.thumbnail?.getThumbnailUrl() ?: return null,
-                    playEndpoint =
-                        renderer.overlay
-                            ?.musicItemThumbnailOverlayRenderer
-                            ?.content
-                            ?.musicPlayButtonRenderer
-                            ?.playNavigationEndpoint
-                            ?.watchPlaylistEndpoint ?: return null,
-                    shuffleEndpoint =
-                        renderer.menu
-                            ?.menuRenderer
-                            ?.items
-                            ?.find { it.menuNavigationItemRenderer?.icon?.iconType == "MUSIC_SHUFFLE" }
-                            ?.menuNavigationItemRenderer
-                            ?.navigationEndpoint
-                            ?.watchPlaylistEndpoint ?: return null,
-                    radioEndpoint =
-                        renderer.menu.menuRenderer.items
-                            .find { it.menuNavigationItemRenderer?.icon?.iconType == "MIX" }
-                            ?.menuNavigationItemRenderer
-                            ?.navigationEndpoint
-                            ?.watchPlaylistEndpoint ?: return null,
-                )
-            }
-            renderer.isPodcast -> {
-                PodcastItem(
-                    id =
-                        renderer.navigationEndpoint
-                            ?.browseEndpoint
-                            ?.browseId
-                            ?: return null,
-                    title =
-                        renderer.flexColumns
-                            .firstOrNull()
-                            ?.musicResponsiveListItemFlexColumnRenderer
-                            ?.text
-                            ?.runs
-                            ?.firstOrNull()
-                            ?.text ?: return null,
-                    author =
-                        PageHelper.extractArtists(
-                            renderer.flexColumns
-                                .drop(1)
-                                .flatMap { it.musicResponsiveListItemFlexColumnRenderer.text?.runs.orEmpty() },
-                        ).firstOrNull(),
-                    episodeCountText =
-                        renderer.flexColumns
-                            .getOrNull(1)
-                            ?.musicResponsiveListItemFlexColumnRenderer
-                            ?.text
-                            ?.runs
-                            ?.lastOrNull()
-                            ?.text,
-                    thumbnail = renderer.thumbnail?.getThumbnailUrl() ?: return null,
-                    playEndpoint =
-                        renderer.overlay
-                            ?.musicItemThumbnailOverlayRenderer
-                            ?.content
-                            ?.musicPlayButtonRenderer
-                            ?.playNavigationEndpoint
-                            ?.watchPlaylistEndpoint,
-                    shuffleEndpoint =
-                        renderer.menu
-                            ?.menuRenderer
-                            ?.items
-                            ?.find { it.menuNavigationItemRenderer?.icon?.iconType == "MUSIC_SHUFFLE" }
-                            ?.menuNavigationItemRenderer
-                            ?.navigationEndpoint
-                            ?.watchPlaylistEndpoint,
-                )
-            }
+
             else -> null
         }
     }

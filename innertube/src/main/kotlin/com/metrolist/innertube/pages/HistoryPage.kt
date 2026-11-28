@@ -1,7 +1,6 @@
 package com.metrolist.innertube.pages
 
 import com.metrolist.innertube.models.Album
-import com.metrolist.innertube.models.MusicResponsiveListItemRenderer
 import com.metrolist.innertube.models.MusicShelfRenderer
 import com.metrolist.innertube.models.SongItem
 import com.metrolist.innertube.models.getItems
@@ -13,72 +12,94 @@ data class HistoryPage(
 ) {
     data class HistorySection(
         val title: String,
-        val songs: List<SongItem>
+        val songs: List<SongItem>,
     )
 
     companion object {
-        fun fromMusicShelfRenderer(renderer: MusicShelfRenderer): HistorySection {
-            return HistorySection(
-                title = renderer.title?.runs?.firstOrNull()?.text!!,
-                songs = renderer.contents?.getItems()?.mapNotNull {
-                    fromMusicResponsiveListItemRenderer(it)
-                }!!
-            )
-        }
+        fun fromMusicShelfRenderer(renderer: MusicShelfRenderer): HistorySection? {
+            val title = renderer.title?.runs?.firstOrNull()?.text ?: return null
+            val songs =
+                renderer.contents
+                    ?.getItems()
+                    ?.mapNotNull { item ->
+                        val videoId = item.videoId ?: return@mapNotNull null
+                        val songTitle =
+                            item.flexColumns
+                                .getOrNull(0)
+                                ?.musicResponsiveListItemFlexColumnRenderer
+                                ?.text
+                                ?.runs
+                                ?.firstOrNull()
+                                ?.text ?: return@mapNotNull null
+                        val secondaryRuns =
+                            item.flexColumns
+                                .getOrNull(1)
+                                ?.musicResponsiveListItemFlexColumnRenderer
+                                ?.text
+                                ?.runs
+                        val albumRun =
+                            item.flexColumns
+                                .getOrNull(2)
+                                ?.musicResponsiveListItemFlexColumnRenderer
+                                ?.text
+                                ?.runs
+                                ?.firstOrNull()
+                                ?: secondaryRuns?.splitBySeparator()?.lastOrNull()?.firstOrNull {
+                                    it.navigationEndpoint?.browseEndpoint?.isAlbumEndpoint == true
+                                }
+                        val duration =
+                            item.fixedColumns
+                                ?.firstOrNull()
+                                ?.musicResponsiveListItemFlexColumnRenderer
+                                ?.text
+                                ?.runs
+                                ?.firstOrNull()
+                                ?.text
+                                ?.parseTime()
+                        val libraryTokens = PageHelper.extractLibraryTokensFromMenuItems(item.menu?.menuRenderer?.items)
+                        val historyRemoveToken =
+                            item.menu
+                                ?.menuRenderer
+                                ?.items
+                                ?.find { menuItem ->
+                                    menuItem.menuServiceItemRenderer?.icon?.iconType == "DELETE" ||
+                                        menuItem.menuServiceItemRenderer
+                                            ?.serviceEndpoint
+                                            ?.feedbackEndpoint != null
+                                }?.menuServiceItemRenderer
+                                ?.serviceEndpoint
+                                ?.feedbackEndpoint
+                                ?.feedbackToken
 
-        private fun fromMusicResponsiveListItemRenderer(renderer: MusicResponsiveListItemRenderer): SongItem? {
-            // Extract library tokens using the new method that properly handles multiple toggle items
-            val libraryTokens = PageHelper.extractLibraryTokensFromMenuItems(renderer.menu?.menuRenderer?.items)
-
-            // Split the secondary line by bullet separator to separate artists from other metadata (like views)
-            val secondaryLineRuns = renderer.flexColumns
-                .getOrNull(1)
-                ?.musicResponsiveListItemFlexColumnRenderer
-                ?.text
-                ?.runs
-                ?.splitBySeparator()
-
-            return SongItem(
-                id = renderer.videoId ?: return null,
-                title =
-                    renderer.flexColumns
-                        .firstOrNull()
-                        ?.musicResponsiveListItemFlexColumnRenderer
-                        ?.text
-                        ?.runs
-                        ?.firstOrNull()
-                        ?.text ?: return null,
-                artists = PageHelper.extractArtists(secondaryLineRuns?.firstOrNull()),
-                album =
-                    renderer.flexColumns.getOrNull(3)?.musicResponsiveListItemFlexColumnRenderer?.text?.runs?.firstOrNull()?.let {
-                        Album(
-                            name = it.text,
-                            id = it.navigationEndpoint?.browseEndpoint?.browseId ?: return@let null,
+                        SongItem(
+                            id = videoId,
+                            title = songTitle,
+                            artists = PageHelper.extractArtists(secondaryRuns),
+                            album =
+                                albumRun?.navigationEndpoint?.browseEndpoint?.browseId?.let { browseId ->
+                                    Album(name = albumRun.text, id = browseId)
+                                },
+                            duration = duration,
+                            thumbnail = item.thumbnail?.getThumbnailUrl() ?: return@mapNotNull null,
+                            explicit =
+                                item.badges?.any {
+                                    it.musicInlineBadgeRenderer?.icon?.iconType == "MUSIC_EXPLICIT_BADGE"
+                                } == true,
+                            endpoint =
+                                item.overlay
+                                    ?.musicItemThumbnailOverlayRenderer
+                                    ?.content
+                                    ?.musicPlayButtonRenderer
+                                    ?.playNavigationEndpoint
+                                    ?.watchEndpoint
+                                    ?: item.navigationEndpoint?.watchEndpoint,
+                            libraryAddToken = libraryTokens.addToken,
+                            libraryRemoveToken = libraryTokens.removeToken,
+                            historyRemoveToken = historyRemoveToken,
+                            musicVideoType = item.musicVideoType,
                         )
-                    },
-                duration =
-                    renderer.fixedColumns
-                        ?.firstOrNull()
-                        ?.musicResponsiveListItemFlexColumnRenderer
-                        ?.text
-                        ?.runs
-                        ?.firstOrNull()
-                        ?.text
-                        ?.parseTime(),
-                musicVideoType = renderer.musicVideoType,
-                thumbnail = renderer.thumbnail?.getThumbnailUrl() ?: return null,
-                explicit = renderer.badges?.find {
-                    it.musicInlineBadgeRenderer?.icon?.iconType == "MUSIC_EXPLICIT_BADGE"
-                } != null,
-                endpoint = renderer.overlay?.musicItemThumbnailOverlayRenderer?.content
-                    ?.musicPlayButtonRenderer?.playNavigationEndpoint?.watchEndpoint,
-                libraryAddToken = libraryTokens.addToken,
-                libraryRemoveToken = libraryTokens.removeToken,
-                historyRemoveToken = renderer.menu?.menuRenderer?.items?.find {
-                    it.menuServiceItemRenderer?.icon?.iconType == "REMOVE_FROM_HISTORY"
-                }?.menuServiceItemRenderer?.serviceEndpoint?.feedbackEndpoint?.feedbackToken,
-                isEpisode = renderer.isEpisode
-            )
+                    }.orEmpty()
+            return if (songs.isEmpty()) null else HistorySection(title = title, songs = songs)
         }
     }
 }

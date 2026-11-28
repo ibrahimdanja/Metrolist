@@ -4,7 +4,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 data class Tabs(
-    val tabs: List<Tab>,
+    val tabs: List<Tab> = emptyList(),
 ) {
     @Serializable
     data class Tab(
@@ -12,14 +12,15 @@ data class Tabs(
     ) {
         @Serializable
         data class TabRenderer(
-            val title: String?,
-            val content: Content?,
-            val endpoint: NavigationEndpoint?,
+            val title: String? = null,
+            val selected: Boolean? = null,
+            val content: Content? = null,
+            val endpoint: NavigationEndpoint? = null,
         ) {
             @Serializable
             data class Content(
-                val sectionListRenderer: SectionListRenderer?,
-                val musicQueueRenderer: MusicQueueRenderer?,
+                val sectionListRenderer: SectionListRenderer? = null,
+                val musicQueueRenderer: MusicQueueRenderer? = null,
             )
         }
     }

@@ -1,127 +1,85 @@
 package com.metrolist.innertube.utils
 
-/**
- * Utility class for parsing YouTube and YouTube Music URLs.
- * Extracts video, playlist, album, and artist IDs from URLs.
- */
+import java.net.URI
+
 object YouTubeUrlParser {
-    /**
-     * Represents the type of YouTube link parsed.
-     */
     sealed class ParsedUrl {
-        abstract val id: String
-
-        data class Video(
-            override val id: String,
-        ) : ParsedUrl()
-
-        data class Playlist(
-            override val id: String,
-        ) : ParsedUrl()
-
-        data class Album(
-            override val id: String,
-        ) : ParsedUrl()
-
-        data class Artist(
-            override val id: String,
-        ) : ParsedUrl()
+        data class Video(val id: String) : ParsedUrl()
+        data class Playlist(val id: String) : ParsedUrl()
+        data class Album(val id: String) : ParsedUrl()
+        data class Artist(val id: String) : ParsedUrl()
     }
 
-    /**
-     * Pattern for matching YouTube video URLs.
-     * Matches:
-     * - https://www.youtube.com/watch?v=VIDEO_ID
-     * - https://music.youtube.com/watch?v=VIDEO_ID
-     * - https://youtu.be/VIDEO_ID
-     * - https://www.youtube.com/shorts/VIDEO_ID
-     */
-    private val VIDEO_URL_PATTERNS =
-        listOf(
-            Regex("""(?:https?://)?(?:www\.)?(?:music\.)?youtube\.com/watch\?.*v=([a-zA-Z0-9_-]{11})"""),
-            Regex("""(?:https?://)?(?:www\.)?(?:music\.)?youtube\.com/watch\?v=([a-zA-Z0-9_-]{11})"""),
-            Regex("""(?:https?://)?youtu\.be/([a-zA-Z0-9_-]{11})"""),
-            Regex("""(?:https?://)?(?:www\.)?youtube\.com/shorts/([a-zA-Z0-9_-]{11})"""),
-        )
-
-    /**
-     * Pattern for matching YouTube playlist URLs.
-     * Matches:
-     * - https://www.youtube.com/playlist?list=PLAYLIST_ID
-     * - https://music.youtube.com/playlist?list=PLAYLIST_ID
-     */
-    private val PLAYLIST_URL_PATTERN =
-        Regex(
-            """(?:https?://)?(?:www\.)?(?:music\.)?youtube\.com/playlist\?.*list=([a-zA-Z0-9_-]+)""",
-        )
-
-    /**
-     * Pattern for matching YouTube Music album URLs.
-     * Albums are essentially playlists with specific browse IDs.
-     * Matches:
-     * - https://music.youtube.com/playlist?list=PLAYLIST_ID
-     */
-    private val ALBUM_URL_PATTERN =
-        Regex(
-            """(?:https?://)?(?:www\.)?music\.youtube\.com/playlist\?.*list=([a-zA-Z0-9_-]+)""",
-        )
-
-    /**
-     * Pattern for matching YouTube Music artist URLs.
-     * Matches:
-     * - https://music.youtube.com/channel/CHANNEL_ID
-     * - https://music.youtube.com/browse/MPREb_... (artist browse ID)
-     */
-    private val ARTIST_URL_PATTERNS =
-        listOf(
-            Regex("""(?:https?://)?(?:www\.)?music\.youtube\.com/channel/([a-zA-Z0-9_-]+)"""),
-            Regex("""(?:https?://)?(?:www\.)?music\.youtube\.com/browse/(MPRE[a-zA-Z0-9_-]+)"""),
-        )
-
-    /**
-     * Parses a YouTube URL and returns the parsed result.
-     *
-     * @param url The URL to parse
-     * @return ParsedUrl if valid, null otherwise
-     */
     fun parse(url: String): ParsedUrl? {
-        val trimmedUrl = url.trim()
-
-        // Check for video URLs
-        for (pattern in VIDEO_URL_PATTERNS) {
-            pattern.find(trimmedUrl)?.let { matchResult ->
-                matchResult.groupValues.getOrNull(1)?.let { videoId ->
-                    return ParsedUrl.Video(videoId)
-                }
-            }
+        val trimmed = url.trim()
+        if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
+            return null
         }
 
-        // Check for playlist URLs (non-music.youtube.com)
-        if (!trimmedUrl.contains("music.youtube.com")) {
-            PLAYLIST_URL_PATTERN.find(trimmedUrl)?.let { matchResult ->
-                matchResult.groupValues.getOrNull(1)?.let { playlistId ->
-                    return ParsedUrl.Playlist(playlistId)
-                }
-            }
+        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
+        val host = uri.host?.lowercase() ?: return null
+        if (!host.endsWith("youtube.com") && host != "youtu.be") {
+            return null
         }
 
-        // Check for album URLs (music.youtube.com playlists)
-        if (trimmedUrl.contains("music.youtube.com")) {
-            ALBUM_URL_PATTERN.find(trimmedUrl)?.let { matchResult ->
-                matchResult.groupValues.getOrNull(1)?.let { playlistId ->
-                    // Albums on YouTube Music use playlist URLs
-                    // We'll treat them as albums and let the API determine the actual type
-                    return ParsedUrl.Album(playlistId)
-                }
-            }
-
-            // Check for artist URLs
-            for (pattern in ARTIST_URL_PATTERNS) {
-                pattern.find(trimmedUrl)?.let { matchResult ->
-                    matchResult.groupValues.getOrNull(1)?.let { artistId ->
-                        return ParsedUrl.Artist(artistId)
+        val path = uri.path.orEmpty()
+        val queryParams =
+            uri.rawQuery
+                ?.split("&")
+                ?.mapNotNull { param ->
+                    val idx = param.indexOf('=')
+                    if (idx <= 0) {
+                        null
+                    } else {
+                        param.substring(0, idx) to param.substring(idx + 1)
                     }
+                }?.toMap()
+                .orEmpty()
+
+        if (host == "youtu.be") {
+            val videoId = path.trim('/').substringBefore('/').takeIf { it.isNotBlank() }
+            return videoId?.let { ParsedUrl.Video(it) }
+        }
+
+        val listId = queryParams["list"]?.takeIf { it.isNotBlank() }
+        val videoId =
+            queryParams["v"]?.takeIf { it.isNotBlank() }
+                ?: if (path.startsWith("/shorts/")) path.removePrefix("/shorts/").substringBefore('/') else null
+
+        if (path.startsWith("/channel/")) {
+            val channelId = path.removePrefix("/channel/").substringBefore('/').takeIf { it.isNotBlank() }
+            if (channelId != null) return ParsedUrl.Artist(channelId)
+        }
+
+        if (path.startsWith("/browse/")) {
+            val browseId = path.removePrefix("/browse/").substringBefore('/').takeIf { it.isNotBlank() }
+            if (browseId != null) {
+                return when {
+                    browseId.startsWith("MPRE") -> ParsedUrl.Album(browseId.removePrefix("MPREb_"))
+                    browseId.startsWith("VL") -> ParsedUrl.Playlist(browseId.removePrefix("VL"))
+                    browseId.startsWith("UC") -> ParsedUrl.Artist(browseId)
+                    else -> ParsedUrl.Playlist(browseId)
                 }
+            }
+        }
+
+        if (path.startsWith("/playlist") && listId != null) {
+            return if (listId.startsWith("OLAK5uy_")) {
+                ParsedUrl.Album(listId)
+            } else {
+                ParsedUrl.Playlist(listId)
+            }
+        }
+
+        if (!videoId.isNullOrBlank()) {
+            return ParsedUrl.Video(videoId)
+        }
+
+        if (listId != null) {
+            return if (listId.startsWith("OLAK5uy_")) {
+                ParsedUrl.Album(listId)
+            } else {
+                ParsedUrl.Playlist(listId)
             }
         }
 
